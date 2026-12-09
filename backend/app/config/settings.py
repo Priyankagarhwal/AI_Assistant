@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # gpt-oss models "think" before answering. "low" cut answer time a lot with no loss
     # on our eval; use "medium"/"high" for harder reasoning. Ignored by other models.
     LLM_REASONING_EFFORT: str = "low"
+    # Model used by eval/eval_answers.py to grade answers. A different model has its own
+    # Groq quota and reduces self-preference bias.
+    JUDGE_MODEL: str = "openai/gpt-oss-20b"
 
     # Embeddings / vector store
     # BGE-small: same 384-dim size as MiniLM but clearly better on retrieval benchmarks.

@@ -53,3 +53,39 @@ def test_calibration_suggests_threshold_between_groups(client, workspace):
     cal = calibrate(workspace, qs)
     assert cal["highest_unanswerable"] < cal["suggested_min_relevance_score"] < cal["lowest_answerable"]
     assert run_config(workspace, qs, 5, CONFIGS["hybrid-dense2x"], verbose=False)["hit@5"] == 1.0
+
+
+def test_eval_answers_saves_and_resumes(client, workspace, tmp_path, monkeypatch):
+    import json as _json
+    import sys
+
+    from eval import eval_answers
+    from tests.conftest import upload
+
+    upload(client, workspace, ["Photosynthesis makes glucose in chloroplasts.", "Mitochondria produce ATP."])
+    qfile, out = tmp_path / "q.json", tmp_path / "out.json"
+    qfile.write_text(_json.dumps({"workspace_id": workspace, "questions": [
+        {"question": "What do mitochondria produce?", "filename": "doc.pdf", "page": 2},
+        {"question": "Who won the football world cup?", "filename": None, "page": None},
+    ]}))
+    monkeypatch.setattr(eval_answers, "_judge_invoke", lambda s, u: '{"faithfulness": 1, "relevance": 1, "correctness": null, "reason": "ok"}')
+
+    calls = {"n": 0}
+    real = eval_answers.evaluate_one
+
+    def flaky(ws, item):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise eval_answers.DailyLimitReached("Rate limit reached on tokens per day (TPD)")
+        return real(ws, item)
+
+    monkeypatch.setattr(eval_answers, "evaluate_one", flaky)
+    monkeypatch.setattr(sys, "argv", ["x", str(qfile), "--out", str(out), "--sleep", "0"])
+    eval_answers.main()
+    first = _json.loads(out.read_text())
+    assert first["partial"] is True and len(first["rows"]) == 1
+
+    eval_answers.main()  # resumes and finishes
+    final = _json.loads(out.read_text())
+    assert final["partial"] is False and len(final["rows"]) == 2
+    assert final["summary"]["unanswerable_rejected"] == "1/1" and final["summary"]["faithfulness"] == 1

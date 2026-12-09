@@ -1,6 +1,6 @@
 """End-to-end answer evaluation with an LLM judge (RAGAS-style metrics, no extra deps).
 
-    python -m eval.eval_answers eval/questions.example.json --out eval/answers.json
+    python -m eval.eval_answers eval/questions.json --out eval/answers.json
 
 For every answerable question it runs the full pipeline (rewrite -> hybrid retrieval ->
 rerank -> answer -> citation validation) and reports:
@@ -13,19 +13,25 @@ rerank -> answer -> citation validation) and reports:
   * grounded rate      - share of answers with at least one valid citation
 For unanswerable questions it checks the system said "not found" instead of guessing.
 
-Caveat worth knowing (and saying in an interview): a judge from the same model family
-is biased towards its own answers, so treat scores as relative (config A vs B), and
-spot-check a sample by hand.
+Results are saved after every question; re-running with the same --out resumes where it
+stopped (use --fresh to start over). Free Groq tiers have a daily token budget per model,
+so the judge uses a different model (JUDGE_MODEL) than the one answering.
+
+Caveat worth knowing (and saying in an interview): an LLM judge is biased, especially
+towards its own model family, so treat scores as relative (config A vs B), and spot-check
+a sample by hand.
 """
 
 import argparse
 import json
+import os
 import re
 import statistics
 import time
 
+from app.config.settings import settings
 from app.rag import pipeline
-from app.rag.chat import NOT_FOUND, _invoke, answer_question
+from app.rag.chat import NOT_FOUND, answer_question
 from eval.metrics import citation_precision, relevant_set
 
 JUDGE_PROMPT = """You grade answers produced by a document question-answering system.
@@ -37,12 +43,19 @@ Return ONLY a JSON object with these keys:
 Citation markers like [1] are not claims."""
 
 
+class DailyLimitReached(RuntimeError):
+    pass
+
+
 def with_retry(fn, *args, tries: int = 5):
-    """Free Groq tiers rate-limit hard; back off and retry instead of crashing the run."""
+    """Back off on per-minute rate limits; stop at once on a daily (TPD/RPD) limit."""
     for attempt in range(tries):
         try:
             return fn(*args)
         except Exception as exc:
+            text = str(exc)
+            if "per day" in text or "(TPD)" in text or "(RPD)" in text:
+                raise DailyLimitReached(text) from exc
             if attempt == tries - 1:
                 raise
             wait = 10 * (attempt + 1)
@@ -50,9 +63,24 @@ def with_retry(fn, *args, tries: int = 5):
             time.sleep(wait)
 
 
+_judge_llm = None
+
+
+def _judge_invoke(system: str, user: str) -> str:
+    global _judge_llm
+    if _judge_llm is None:
+        from langchain_groq import ChatGroq
+
+        kwargs = {"reasoning_effort": "low"} if "gpt-oss" in settings.JUDGE_MODEL else {}
+        _judge_llm = ChatGroq(api_key=settings.GROQ_API_KEY, model=settings.JUDGE_MODEL, temperature=0, **kwargs)
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    return _judge_llm.invoke([SystemMessage(content=system), HumanMessage(content=user)]).content
+
+
 def judge(question: str, context: str, answer: str, reference: str = "") -> dict:
     raw = with_retry(
-        _invoke,
+        _judge_invoke,
         JUDGE_PROMPT,
         f"QUESTION:\n{question}\n\nCONTEXT:\n{context}\n\nANSWER:\n{answer}\n\nREFERENCE:\n{reference}",
     )
@@ -63,68 +91,103 @@ def judge(question: str, context: str, answer: str, reference: str = "") -> dict
         return {}
 
 
+def evaluate_one(ws: str, item: dict) -> dict:
+    q = item["question"]
+    prepared = pipeline.prepare(ws, q, [], use_cache=False)
+    raw = with_retry(answer_question, prepared.standalone, prepared.docs)
+    answer, sources, grounded = pipeline.finalize(raw, prepared)
+    latency = pipeline.total_ms(prepared)
+    rel = relevant_set(item)
+    if not rel:
+        return {"question": q, "answer": answer, "unanswerable": True,
+                "rejected": answer.strip() == NOT_FOUND, "latency_ms": latency}
+
+    context = "\n\n".join(f"[{s['id']}] {c.doc.page_content}" for s, c in zip(sources, prepared.chunks))
+    verdict = judge(q, context, answer, item.get("reference_answer", ""))
+    cited = [(s["filename"], s["page"]) for s in sources if s.get("cited")]
+    return {
+        "question": q,
+        "answer": answer,
+        "unanswerable": False,
+        "grounded": grounded,
+        "faithfulness": verdict.get("faithfulness"),
+        "relevance": verdict.get("relevance"),
+        "correctness": verdict.get("correctness"),
+        "citation_precision": citation_precision(cited, rel),
+        "reason": verdict.get("reason"),
+        "latency_ms": latency,
+    }
+
+
+def summarise(rows: list) -> dict:
+    ans = [r for r in rows if not r["unanswerable"]]
+    una = [r for r in rows if r["unanswerable"]]
+
+    def mean(key, src):
+        vals = [r[key] for r in src if isinstance(r.get(key), (int, float))]
+        return round(statistics.mean(vals), 3) if vals else None
+
+    lat = sorted(r["latency_ms"] for r in rows)
+    return {
+        "n_answerable": len(ans),
+        "faithfulness": mean("faithfulness", ans),
+        "answer_relevance": mean("relevance", ans),
+        "correctness": mean("correctness", ans),
+        "citation_precision": mean("citation_precision", ans),
+        "grounded_rate": round(sum(r["grounded"] for r in ans) / len(ans), 3) if ans else None,
+        "unanswerable_rejected": f"{sum(r['rejected'] for r in una)}/{len(una)}" if una else None,
+        "median_latency_ms": lat[len(lat) // 2] if lat else None,
+        "answer_model": settings.MODEL_NAME,
+        "judge_model": settings.JUDGE_MODEL,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("questions", nargs="?", default="eval/questions.example.json")
-    parser.add_argument("--out")
-    parser.add_argument("--sleep", type=float, default=2.0, help="seconds between questions (rate limits)")
+    parser.add_argument("--out", default="eval/answer_results.json")
+    parser.add_argument("--sleep", type=float, default=3.0, help="seconds between questions (rate limits)")
+    parser.add_argument("--fresh", action="store_true", help="ignore saved progress and start over")
     args = parser.parse_args()
 
     with open(args.questions, encoding="utf-8") as f:
         data = json.load(f)
-    ws = data["workspace_id"]
 
-    rows, rejected, unanswerable = [], 0, 0
-    for item in data["questions"]:
-        q = item["question"]
-        prepared = pipeline.prepare(ws, q, [], use_cache=False)
-        raw = with_retry(answer_question, prepared.standalone, prepared.docs)
-        time.sleep(args.sleep)
-        answer, sources, grounded = pipeline.finalize(raw, prepared)
-        rel = relevant_set(item)
+    rows = []
+    if not args.fresh and os.path.exists(args.out):
+        with open(args.out, encoding="utf-8") as f:
+            saved = json.load(f)
+        if saved.get("partial") or len(saved.get("rows", [])) < len(data["questions"]):
+            rows = saved.get("rows", [])
+            if rows:
+                print(f"Resuming: {len(rows)} of {len(data['questions'])} questions already done")
+    done = {r["question"] for r in rows}
 
-        if not rel:
-            unanswerable += 1
-            ok = answer.strip() == NOT_FOUND
-            rejected += ok
-            print(f"{'REJECTED' if ok else 'ANSWERED'}  {q}")
-            continue
-
-        context = "\n\n".join(f"[{s['id']}] {c.doc.page_content}" for s, c in zip(sources, prepared.chunks))
-        verdict = judge(q, context, answer, item.get("reference_answer", ""))
-        cited = [(s["filename"], s["page"]) for s in sources if s.get("cited")]
-        row = {
-            "question": q,
-            "answer": answer,
-            "grounded": grounded,
-            "faithfulness": verdict.get("faithfulness"),
-            "relevance": verdict.get("relevance"),
-            "correctness": verdict.get("correctness"),
-            "citation_precision": citation_precision(cited, rel),
-            "reason": verdict.get("reason"),
-            "latency_ms": pipeline.total_ms(prepared),
-        }
-        rows.append(row)
-        print(f"faith={row['faithfulness']} rel={row['relevance']} cite_p={row['citation_precision']}  {q}")
-
-    def mean(key):
-        vals = [r[key] for r in rows if isinstance(r[key], (int, float))]
-        return round(statistics.mean(vals), 3) if vals else None
-
-    summary = {
-        "n_answerable": len(rows),
-        "faithfulness": mean("faithfulness"),
-        "answer_relevance": mean("relevance"),
-        "correctness": mean("correctness"),
-        "citation_precision": mean("citation_precision"),
-        "grounded_rate": round(sum(r["grounded"] for r in rows) / len(rows), 3) if rows else None,
-        "unanswerable_rejected": f"{rejected}/{unanswerable}" if unanswerable else None,
-        "mean_latency_ms": mean("latency_ms"),
-    }
-    print("\n" + json.dumps(summary, indent=2))
-    if args.out:
+    def save(partial: bool):
         with open(args.out, "w", encoding="utf-8") as f:
-            json.dump({"summary": summary, "rows": rows}, f, indent=2)
+            json.dump({"partial": partial, "summary": summarise(rows), "rows": rows}, f, indent=2)
+
+    try:
+        for item in data["questions"]:
+            if item["question"] in done:
+                continue
+            row = evaluate_one(data["workspace_id"], item)
+            rows.append(row)
+            save(partial=True)
+            if row["unanswerable"]:
+                print(f"{'REJECTED' if row['rejected'] else 'ANSWERED'}  {row['question']}")
+            else:
+                print(f"faith={row['faithfulness']} rel={row['relevance']} "
+                      f"cite_p={row['citation_precision']}  {row['question']}")
+            time.sleep(args.sleep)
+    except DailyLimitReached as exc:
+        print(f"\nGroq daily token limit reached; progress saved ({len(rows)} questions).")
+        print("Run the same command later (or tomorrow) to continue where it stopped.")
+        print(f"Details: {str(exc)[:200]}")
+        return
+
+    save(partial=False)
+    print("\n" + json.dumps(summarise(rows), indent=2))
 
 
 if __name__ == "__main__":
