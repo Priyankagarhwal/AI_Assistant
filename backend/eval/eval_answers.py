@@ -22,6 +22,7 @@ import argparse
 import json
 import re
 import statistics
+import time
 
 from app.rag import pipeline
 from app.rag.chat import NOT_FOUND, _invoke, answer_question
@@ -36,8 +37,22 @@ Return ONLY a JSON object with these keys:
 Citation markers like [1] are not claims."""
 
 
+def with_retry(fn, *args, tries: int = 5):
+    """Free Groq tiers rate-limit hard; back off and retry instead of crashing the run."""
+    for attempt in range(tries):
+        try:
+            return fn(*args)
+        except Exception as exc:
+            if attempt == tries - 1:
+                raise
+            wait = 10 * (attempt + 1)
+            print(f"   (LLM call failed: {type(exc).__name__}; retrying in {wait}s)")
+            time.sleep(wait)
+
+
 def judge(question: str, context: str, answer: str, reference: str = "") -> dict:
-    raw = _invoke(
+    raw = with_retry(
+        _invoke,
         JUDGE_PROMPT,
         f"QUESTION:\n{question}\n\nCONTEXT:\n{context}\n\nANSWER:\n{answer}\n\nREFERENCE:\n{reference}",
     )
@@ -52,6 +67,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("questions", nargs="?", default="eval/questions.example.json")
     parser.add_argument("--out")
+    parser.add_argument("--sleep", type=float, default=2.0, help="seconds between questions (rate limits)")
     args = parser.parse_args()
 
     with open(args.questions, encoding="utf-8") as f:
@@ -62,7 +78,8 @@ def main() -> None:
     for item in data["questions"]:
         q = item["question"]
         prepared = pipeline.prepare(ws, q, [], use_cache=False)
-        raw = answer_question(prepared.standalone, prepared.docs)
+        raw = with_retry(answer_question, prepared.standalone, prepared.docs)
+        time.sleep(args.sleep)
         answer, sources, grounded = pipeline.finalize(raw, prepared)
         rel = relevant_set(item)
 

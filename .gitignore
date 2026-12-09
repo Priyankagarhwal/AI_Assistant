@@ -47,3 +47,7 @@ frontend/.env
 # Test cache
 .pytest_cache/
 backend/.pytest_cache/
+
+# Eval sets and results built from private documents (keep the example only)
+backend/eval/*.json
+!backend/eval/questions.example.json
