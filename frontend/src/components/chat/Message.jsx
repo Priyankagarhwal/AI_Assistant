@@ -1,12 +1,20 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { AlertTriangle, Check, Copy, RotateCcw, ThumbsDown, ThumbsUp, Zap } from "lucide-react";
 
 // "[1][2]" in the answer -> markdown links "#cite-1" that render as clickable chips.
-// Some models write 【1】 while streaming; show those as chips too.
-function linkCitations(text) {
+// Prepare model output for rendering:
+//  * \[...\] and \(...\) LaTeX delimiters -> $$...$$ / $...$ (what remark-math reads)
+//  * 【1】 (some models' citation style) -> [1]
+//  * [1] -> link "#cite-1", rendered as a clickable chip
+function prepare(text) {
   return (text || "")
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, m) => `\n$$${m}$$\n`)
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, m) => `$${m}$`)
     .replace(/【\s*(\d+)[^】]*】/g, "[$1]")
     .replace(/\[(\d+)\](?!\()/g, "[$1](#cite-$1)");
 }
@@ -74,7 +82,8 @@ export default function Message({ m, isLast, busy, onFeedback, onRegenerate }) {
           ) : (
             <div className="prose prose-sm max-w-none prose-slate">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={[remarkGfm, remarkMath]}
+                rehypePlugins={[rehypeKatex]}
                 components={{
                   a({ href, children }) {
                     if (href?.startsWith("#cite-")) {
@@ -93,7 +102,7 @@ export default function Message({ m, isLast, busy, onFeedback, onRegenerate }) {
                   },
                 }}
               >
-                {linkCitations(m.content) + (m.streaming ? " ▍" : "")}
+                {prepare(m.content) + (m.streaming ? " ▍" : "")}
               </ReactMarkdown>
             </div>
           )}

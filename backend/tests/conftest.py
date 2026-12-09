@@ -24,6 +24,7 @@ os.environ.update(
         "CHUNK_OVERLAP": "50",
         # No model downloads in tests; the reranker is tested with a fake.
         "ENABLE_RERANKER": "false",
+        "WARMUP_MODELS": "false",
     }
 )
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

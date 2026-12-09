@@ -1,4 +1,5 @@
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -11,10 +12,26 @@ from app.database.database import engine
 from app.database.models import Base
 
 
+def _warm_up_models() -> None:
+    try:
+        from app.embeddings.embedding_model import get_embedding_model
+
+        get_embedding_model().embed_query("warm up")
+        if settings.ENABLE_RERANKER:
+            from app.rag.reranker import rerank_scores
+
+            rerank_scores("warm up", ["warm up"])
+        logger.info("Embedding model%s loaded", " and reranker" if settings.ENABLE_RERANKER else "")
+    except Exception as exc:  # the first request will load (and report) it instead
+        logger.warning("Model warm-up failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    if settings.WARMUP_MODELS:
+        threading.Thread(target=_warm_up_models, daemon=True).start()
     logger.info("KnowledgeHub AI backend started (db=%s)", engine.url)
     yield
     logger.info("KnowledgeHub AI backend stopped")

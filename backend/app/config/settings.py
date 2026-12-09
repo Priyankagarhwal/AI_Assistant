@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     MIN_RERANK_SCORE: float = 0.05  # sigmoid probability; below this a chunk is dropped
 
+    # Load the embedding model and reranker in the background at startup, so the first
+    # question doesn't pay the model-loading cost (10+ s on CPU).
+    WARMUP_MODELS: bool = True
+
     # Conversation memory
     MAX_HISTORY_TURNS: int = 4  # recent turns sent verbatim to the query rewriter
     # Older turns are folded into a rolling summary once this many are unsummarised.
