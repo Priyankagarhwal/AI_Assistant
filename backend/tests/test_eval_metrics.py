@@ -1,0 +1,41 @@
+import math
+
+from eval.metrics import (
+    citation_precision, hit_at_k, ndcg_at_k, recall_at_k, reciprocal_rank, relevant_set,
+)
+
+REL = {("a.pdf", 2), ("a.pdf", 3)}
+
+
+def test_relevant_set_supports_page_and_pages():
+    assert relevant_set({"filename": "a.pdf", "page": 2}) == {("a.pdf", 2)}
+    assert relevant_set({"filename": "a.pdf", "pages": [2, 3]}) == REL
+    assert relevant_set({"filename": None, "page": None}) == set()
+
+
+def test_rank_metrics():
+    ranked = [("a.pdf", 9), ("a.pdf", 3), ("a.pdf", 3), ("a.pdf", 2)]
+    assert hit_at_k(ranked, REL) == 1.0
+    assert reciprocal_rank(ranked, REL) == 0.5
+    assert recall_at_k(ranked, REL) == 1.0
+    expected = (1 / math.log2(3) + 1 / math.log2(5)) / (1 + 1 / math.log2(3))
+    assert abs(ndcg_at_k(ranked, REL) - expected) < 1e-9
+    assert hit_at_k([("b.pdf", 2)], REL) == 0.0 and ndcg_at_k([], REL) == 0.0
+
+
+def test_citation_precision():
+    assert citation_precision([("a.pdf", 2), ("a.pdf", 7)], REL) == 0.5
+    assert citation_precision([], REL) is None
+
+
+def test_eval_retrieval_runs_end_to_end(client, workspace):
+    from eval.eval_retrieval import CONFIGS, run_config
+    from tests.conftest import upload
+
+    upload(client, workspace, ["Photosynthesis makes glucose in chloroplasts.", "Mitochondria produce ATP."])
+    questions = [
+        {"question": "What do mitochondria produce?", "filename": "doc.pdf", "page": 2},
+        {"question": "Who won the football world cup?", "filename": None, "page": None},
+    ]
+    r = run_config(workspace, questions, 5, CONFIGS["hybrid"], verbose=False)
+    assert r["hit@5"] == 1.0 and r["mrr"] == 1.0 and r["rejected_unanswerable"] == "1/1"
