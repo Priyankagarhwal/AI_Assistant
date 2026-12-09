@@ -55,7 +55,7 @@ A full-stack **Retrieval-Augmented Generation (RAG)** assistant: upload PDFs int
 │          ─► verified-answer cache? ── hit ─► reuse 👍 answer                   │
 │          ─► dense top-20 ┐                                                     │
 │          ─► BM25  top-20 ┴► RRF ─► dedupe ─► cross-encoder rerank ─► top-5      │
-│          ─► Llama 3.3 70B (Groq), streamed ─► citation validation ─► save      │
+│          ─► gpt-oss-120b (Groq), streamed ─► citation validation ─► save        │
 │                                                                                │
 │ SQLite: workspaces · documents · conversations · messages (sources, timings,   │
 │         feedback)          Chroma: chunks · verified answers                   │
@@ -68,7 +68,7 @@ A full-stack **Retrieval-Augmented Generation (RAG)** assistant: upload PDFs int
 |---|---|
 | Backend | FastAPI, SQLAlchemy, SQLite, Pydantic Settings |
 | RAG | LangChain (text splitter, Chroma + Groq integrations), ChromaDB, `BAAI/bge-small-en-v1.5` embeddings, `rank-bm25`, cross-encoder reranker (sentence-transformers) |
-| LLM | Llama 3.3 70B Versatile via Groq API |
+| LLM | `openai/gpt-oss-120b` via Groq API (any Groq chat model can be set with `MODEL_NAME`) |
 | PDF | pypdf, pytesseract + pdf2image (OCR) |
 | Frontend | React 19, Vite, React Router, Tailwind CSS v4 (+typography), react-markdown, Axios, fetch streaming |
 | Testing | pytest, FastAPI TestClient |

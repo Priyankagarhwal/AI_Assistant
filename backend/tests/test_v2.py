@@ -241,3 +241,8 @@ def test_dashboard_reports_quality_metrics(client, workspace):
     client.post(f"/messages/{msg}/feedback", json={"value": -1})
     d = client.get("/dashboard/").json()
     assert d["total_chats"] >= 1 and d["thumbs_down"] >= 1 and d["avg_latency_ms"] is not None
+
+
+def test_alternative_citation_brackets_are_normalised():
+    clean, cited = rag_chat.validate_citations("Students need 75% attendance【1】 and【2†source】.【9】", 2)
+    assert clean == "Students need 75% attendance[1] and[2]." and cited == {1, 2}

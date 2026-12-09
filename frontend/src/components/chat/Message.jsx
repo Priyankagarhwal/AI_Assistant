@@ -4,8 +4,11 @@ import remarkGfm from "remark-gfm";
 import { AlertTriangle, Check, Copy, RotateCcw, ThumbsDown, ThumbsUp, Zap } from "lucide-react";
 
 // "[1][2]" in the answer -> markdown links "#cite-1" that render as clickable chips.
+// Some models write 【1】 while streaming; show those as chips too.
 function linkCitations(text) {
-  return (text || "").replace(/\[(\d+)\](?!\()/g, "[$1](#cite-$1)");
+  return (text || "")
+    .replace(/【\s*(\d+)[^】]*】/g, "[$1]")
+    .replace(/\[(\d+)\](?!\()/g, "[$1](#cite-$1)");
 }
 
 function SourceCard({ s, active }) {

@@ -15,7 +15,8 @@ class Settings(BaseSettings):
 
     # LLM (Groq)
     GROQ_API_KEY: str = ""
-    MODEL_NAME: str = "llama-3.3-70b-versatile"
+    # Groq retired Llama 3.3 70B; gpt-oss-120b is its strongest general model with a 131k context.
+    MODEL_NAME: str = "openai/gpt-oss-120b"
     LLM_TEMPERATURE: float = 0.0
 
     # Embeddings / vector store
