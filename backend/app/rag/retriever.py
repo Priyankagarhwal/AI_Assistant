@@ -111,7 +111,12 @@ def retrieve_detailed(
         if all(_jaccard(c.doc.page_content, u.doc.page_content) < settings.DEDUP_JACCARD for u in unique):
             unique.append(c)
 
-    # 4. Rerank + relevance gate
+    # 4. Question-level relevance gate: nothing semantically close -> off-topic.
+    best_dense = max((c.dense_score or 0.0 for c in unique), default=0.0)
+    if best_dense < min_score:
+        unique = []
+
+    # 5. Rerank (or keep fused order)
     reranked = False
     if use_reranker and unique:
         from app.rag.reranker import rerank_scores
@@ -126,15 +131,11 @@ def retrieve_detailed(
         final.sort(key=lambda c: c.score, reverse=True)
         reranked = True
     else:
-        best_dense = max((c.dense_score or 0.0 for c in unique), default=0.0)
-        if best_dense < min_score:
-            final = []  # nothing semantically close: treat the question as off-topic
-        else:
-            # Keep keyword matches, and dense-only chunks that clear the threshold.
-            final = [
-                c for c in unique
-                if c.bm25_rank is not None or (c.dense_score or 0.0) >= min_score
-            ]
+        # Keep keyword matches, and dense-only chunks that clear the threshold.
+        final = [
+            c for c in unique
+            if c.bm25_rank is not None or (c.dense_score or 0.0) >= min_score
+        ]
         for c in final:
             c.score = c.dense_score if c.dense_score is not None else c.rrf_score
 

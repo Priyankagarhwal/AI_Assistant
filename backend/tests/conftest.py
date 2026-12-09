@@ -24,6 +24,7 @@ os.environ.update(
         "CHUNK_OVERLAP": "50",
         # No model downloads in tests; the reranker is tested with a fake.
         "ENABLE_RERANKER": "false",
+        "MIN_RELEVANCE_SCORE": "0.25",  # the hashed bag-of-words test embedder scores lower than BGE
         "WARMUP_MODELS": "false",
     }
 )

@@ -81,7 +81,7 @@ def test_reranker_reorders_and_filters(client, workspace, monkeypatch):
         return [0.9 if "chloroplasts" in p else 0.01 for p in passages]
 
     monkeypatch.setattr(reranker, "rerank_scores", fake_rerank)
-    result = retrieve_detailed(workspace, "cell energy oxygen", use_reranker=True)
+    result = retrieve_detailed(workspace, "cell energy oxygen", use_reranker=True, min_score=0.0, min_rerank_score=0.05)
     assert result.reranked
     assert [c.doc.metadata["page"] for c in result.chunks] == [1]  # page 2 fell below MIN_RERANK_SCORE
     assert result.chunks[0].rerank_score == 0.9
@@ -246,3 +246,18 @@ def test_dashboard_reports_quality_metrics(client, workspace):
 def test_alternative_citation_brackets_are_normalised():
     clean, cited = rag_chat.validate_citations("Students need 75% attendance【1】 and【2†source】.【9】", 2)
     assert clean == "Students need 75% attendance[1] and[2]." and cited == {1, 2}
+
+
+def test_reranker_without_cut_only_reorders(client, workspace, monkeypatch):
+    upload(client, workspace, PAGES)
+    monkeypatch.setattr(reranker, "rerank_scores", lambda q, ps, m=None: [0.9 if "chloroplasts" in p else 0.01 for p in ps])
+    result = retrieve_detailed(workspace, "cell energy oxygen", use_reranker=True, min_score=0.0, min_rerank_score=0.0)
+    assert [c.doc.metadata["page"] for c in result.chunks] == [1, 2]
+
+
+def test_off_topic_gate_applies_before_reranking(client, workspace, monkeypatch):
+    upload(client, workspace, PAGES)
+    called = []
+    monkeypatch.setattr(reranker, "rerank_scores", lambda q, ps, m=None: called.append(1) or [0.9] * len(ps))
+    assert retrieve_detailed(workspace, "football world cup", use_reranker=True, min_rerank_score=0.0).chunks == []
+    assert called == []  # no reranker work for questions that are clearly off-topic

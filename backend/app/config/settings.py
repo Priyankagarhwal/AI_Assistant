@@ -48,19 +48,22 @@ class Settings(BaseSettings):
     RRF_K: int = 60  # standard RRF constant
     DENSE_RRF_WEIGHT: float = 1.0  # weighted RRF: how much each retriever's rank counts
     BM25_RRF_WEIGHT: float = 1.0
-    # Questions whose best dense cosine score is below this are treated as off-topic,
-    # so they get "not found" instead of an answer built on unrelated text.
-    MIN_RELEVANCE_SCORE: float = 0.25
+    # Questions whose best dense cosine score is below this are treated as off-topic and
+    # answered "not found" without an LLM call. Calibrated on our eval set (BGE scores are
+    # compressed upwards): lowest answerable 0.497, but one off-topic question reached
+    # 0.799, so scores alone cannot separate them; this only drops clearly unrelated
+    # questions and the grounded prompt rejects the rest (5/5 in eval).
+    MIN_RELEVANCE_SCORE: float = 0.45
     # Near-duplicate chunks (token Jaccard >= this) are dropped so the LLM sees variety.
     DEDUP_JACCARD: float = 0.85
 
-    # Cross-encoder reranker: re-scores (question, chunk) pairs jointly. Usually more
-    # precise than bi-encoder similarity, but the default ms-marco model is trained on web
-    # search queries: on our research-paper eval it *lowered* MRR (0.891 -> 0.786) and its
-    # cut-off dropped relevant chunks, so it is off by default. Re-run eval before enabling.
-    ENABLE_RERANKER: bool = False
+    # Cross-encoder reranker: re-scores (question, chunk) pairs jointly. On our eval it
+    # raised Recall@5 from 0.859 (hybrid) to 0.910 and Hit@5 to 1.0, which matters most
+    # for RAG because the LLM reads all k chunks. Its score cut-off, however, dropped
+    # relevant chunks (Hit@5 0.914), so chunks are only reordered, never dropped (0.0).
+    ENABLE_RERANKER: bool = True
     RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    MIN_RERANK_SCORE: float = 0.05  # sigmoid probability; below this a chunk is dropped
+    MIN_RERANK_SCORE: float = 0.0  # sigmoid probability; chunks below it are dropped
 
     # Load the embedding model and reranker in the background at startup, so the first
     # question doesn't pay the model-loading cost (10+ s on CPU).

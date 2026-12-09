@@ -8,9 +8,9 @@ A full-stack **Retrieval-Augmented Generation (RAG)** assistant: upload PDFs int
 
 ### Retrieval quality
 - 🔀 **Hybrid search**: dense vectors (BGE-small) **+ BM25 keywords**, merged with **Reciprocal Rank Fusion**, so exact course codes, roll numbers and names are found as well as paraphrases
-- 🎯 Optional **cross-encoder reranking** of the fused candidates (off by default: on our eval set the ms-marco reranker lowered MRR, so the data decided against it)
+- 🎯 **Cross-encoder reranking** of the fused candidates, used to *reorder only*: on our eval set it lifted Recall@5 from 0.859 to 0.910, while a score cut-off dropped relevant chunks, so the data decided against the cut-off
 - 🧹 **Near-duplicate removal**, so the LLM gets 5 *different* passages
-- 🚫 **Relevance gate**: off-topic questions get "not found" instead of a guess
+- 🚫 **Relevance gate** calibrated on the eval set, plus a grounded prompt: off-topic questions get "not found" instead of a guess
 - 📏 **Evaluation harness** that compares `dense`, `hybrid`, `dense+rerank`, `hybrid+rerank` on Hit@k, MRR, Recall@k, nDCG@k, rejection rate and latency, plus **LLM-judged faithfulness, answer relevance and citation precision**
 
 ### Chat experience
