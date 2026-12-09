@@ -1,11 +1,17 @@
 @import "tailwindcss";
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
+@plugin "@tailwindcss/typography";
 
-body {
-  font-family: Inter, sans-serif;
-  background: #f3f4f6;
+/* Tailwind's preflight already resets margins/padding. A plain (unlayered) "* { padding: 0 }"
+   here would beat every Tailwind utility (utilities live in a cascade layer), so all
+   p-*, m-* and space-* classes were silently ignored. Base styles go in the base layer. */
+@layer base {
+  /* Tailwind v4 borders default to currentColor (black); keep v3's light grey. */
+  *, ::before, ::after {
+    border-color: var(--color-slate-200);
+  }
+
+  body {
+    font-family: Inter, sans-serif;
+    background: #f3f4f6;
+  }
 }

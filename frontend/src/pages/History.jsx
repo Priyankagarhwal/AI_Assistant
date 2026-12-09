@@ -46,10 +46,15 @@ export default function History() {
         ) : (
           history.map((item) => (
             <div key={item.chat_id} className="border-b pb-4">
+              {item.conversation_title && (
+                <p className="text-xs uppercase tracking-wide text-slate-400 mb-1">{item.conversation_title}</p>
+              )}
               <p className="font-semibold text-slate-800">Q: {item.question}</p>
               <p className="text-slate-600 mt-1 text-sm whitespace-pre-wrap">A: {item.answer}</p>
               <p className="text-gray-400 text-xs mt-2">
                 {new Date(item.created_at).toLocaleString()}
+                {item.feedback === 1 && " · 👍"}
+                {item.feedback === -1 && " · 👎"}
               </p>
             </div>
           ))
