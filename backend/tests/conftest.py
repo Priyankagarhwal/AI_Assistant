@@ -22,6 +22,8 @@ os.environ.update(
         "ENABLE_OCR": "false",
         "CHUNK_SIZE": "300",
         "CHUNK_OVERLAP": "50",
+        # No model downloads in tests; the reranker is tested with a fake.
+        "ENABLE_RERANKER": "false",
     }
 )
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -65,7 +67,16 @@ class FakeLLM:
             return "Answer based on context [1]"
         if system == rag_chat.MAP_PROMPT:
             return f"- partial summary of {len(user)} chars"
+        if system == rag_chat.TITLE_PROMPT:
+            return "Test Title"
+        if system == rag_chat.MEMORY_PROMPT:
+            return "memory: " + str(user.count("User:")) + " turns"
         return "FINAL SUMMARY"
+
+    def stream(self, system: str, user: str):
+        answer = self(system, user)
+        for i in range(0, len(answer), 5):
+            yield answer[i:i + 5]
 
 
 def make_pdf(pages):
@@ -114,6 +125,7 @@ def fake_llm(monkeypatch):
 
     llm = FakeLLM()
     monkeypatch.setattr(rag_chat, "_invoke", llm)
+    monkeypatch.setattr(rag_chat, "_stream", llm.stream)
     return llm
 
 

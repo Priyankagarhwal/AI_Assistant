@@ -10,9 +10,9 @@ langchain-core>=0.3
 langchain-text-splitters>=0.3
 langchain-groq>=0.2
 langchain-chroma>=0.2
-langchain-huggingface>=0.1
 chromadb>=0.5
 sentence-transformers>=3.0
+rank-bm25>=0.2.2
 
 # PDF parsing + OCR (OCR also needs the Tesseract and Poppler binaries installed)
 pypdf>=4.0

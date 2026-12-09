@@ -16,3 +16,14 @@ def get_vector_db() -> Chroma:
         # Cosine distance matches the normalised embeddings.
         collection_metadata={"hnsw:space": "cosine"},
     )
+
+
+@lru_cache
+def get_answer_db() -> Chroma:
+    """Separate collection of thumbs-up answers, keyed by the question that produced them."""
+    return Chroma(
+        collection_name=f"{settings.CHROMA_COLLECTION}_verified_answers",
+        persist_directory=settings.CHROMA_DB_PATH,
+        embedding_function=get_embedding_model(),
+        collection_metadata={"hnsw:space": "cosine"},
+    )

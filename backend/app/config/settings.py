@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     APP_NAME: str = "KnowledgeHub AI"
-    APP_VERSION: str = "1.1.0"
+    APP_VERSION: str = "2.0.0"
     APP_DESCRIPTION: str = "RAG-based question answering over workspaces of PDF documents"
 
     # LLM (Groq)
@@ -19,7 +19,10 @@ class Settings(BaseSettings):
     LLM_TEMPERATURE: float = 0.0
 
     # Embeddings / vector store
-    EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # BGE-small: same 384-dim size as MiniLM but clearly better on retrieval benchmarks.
+    # BGE expects this instruction in front of *queries* (not passages).
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    EMBEDDING_QUERY_PREFIX: str = "Represent this sentence for searching relevant passages: "
     CHROMA_DB_PATH: str = "storage/chroma"
     CHROMA_COLLECTION: str = "knowledgehub"
 
@@ -33,12 +36,32 @@ class Settings(BaseSettings):
     CHUNK_OVERLAP: int = 200
 
     # Retrieval
-    RETRIEVAL_K: int = 4
-    # Chunks scoring below this cosine relevance (0..1) are dropped, so off-topic
-    # questions get "not found" instead of an answer built on unrelated text.
+    # "hybrid" = dense vectors + BM25 keywords fused with Reciprocal Rank Fusion;
+    # "dense" = vectors only (the v1 behaviour, kept for comparison in eval).
+    RETRIEVAL_MODE: str = "hybrid"
+    RETRIEVAL_CANDIDATES: int = 20  # candidates fetched per retriever before fusion
+    RETRIEVAL_K: int = 5  # chunks finally given to the LLM
+    RRF_K: int = 60  # standard RRF constant
+    # Questions whose best dense cosine score is below this are treated as off-topic,
+    # so they get "not found" instead of an answer built on unrelated text.
     MIN_RELEVANCE_SCORE: float = 0.25
-    # Number of previous Q/A turns used to rewrite follow-up questions.
-    MAX_HISTORY_TURNS: int = 4
+    # Near-duplicate chunks (token Jaccard >= this) are dropped so the LLM sees variety.
+    DEDUP_JACCARD: float = 0.85
+
+    # Cross-encoder reranker: re-scores (question, chunk) pairs jointly. Much more
+    # precise than bi-encoder similarity, used only on the small fused candidate set.
+    ENABLE_RERANKER: bool = True
+    RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    MIN_RERANK_SCORE: float = 0.05  # sigmoid probability; below this a chunk is dropped
+
+    # Conversation memory
+    MAX_HISTORY_TURNS: int = 4  # recent turns sent verbatim to the query rewriter
+    # Older turns are folded into a rolling summary once this many are unsummarised.
+    MEMORY_SUMMARY_EVERY: int = 4
+
+    # Verified-answer cache, fed by thumbs-up feedback.
+    ENABLE_ANSWER_CACHE: bool = True
+    ANSWER_CACHE_MIN_SCORE: float = 0.92
 
     # Summary (map-reduce): max characters of chunk text per LLM call.
     SUMMARY_BATCH_CHARS: int = 12000
