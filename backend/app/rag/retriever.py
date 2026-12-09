@@ -66,11 +66,18 @@ def retrieve_detailed(
     mode: Optional[str] = None,
     use_reranker: Optional[bool] = None,
     min_score: Optional[float] = None,
+    dense_weight: Optional[float] = None,
+    bm25_weight: Optional[float] = None,
+    min_rerank_score: Optional[float] = None,
+    reranker_model: Optional[str] = None,
 ) -> RetrievalResult:
     k = k or settings.RETRIEVAL_K
     mode = mode or settings.RETRIEVAL_MODE
     use_reranker = settings.ENABLE_RERANKER if use_reranker is None else use_reranker
     min_score = settings.MIN_RELEVANCE_SCORE if min_score is None else min_score
+    dense_weight = settings.DENSE_RRF_WEIGHT if dense_weight is None else dense_weight
+    bm25_weight = settings.BM25_RRF_WEIGHT if bm25_weight is None else bm25_weight
+    min_rerank_score = settings.MIN_RERANK_SCORE if min_rerank_score is None else min_rerank_score
     n = max(settings.RETRIEVAL_CANDIDATES, k)
     timings: Dict[str, float] = {}
 
@@ -85,17 +92,17 @@ def retrieve_detailed(
         keyword = bm25.search(workspace_id, query, n)
         timings["bm25_ms"] = _ms(t)
 
-    # 2. Reciprocal Rank Fusion: score = sum 1/(RRF_K + rank). Rank-based, so the
+    # 2. (Weighted) Reciprocal Rank Fusion: score = sum w/(RRF_K + rank). Rank-based, so the
     # incomparable scales of cosine and BM25 scores never need to be normalised.
     chunks: Dict[str, RetrievedChunk] = {}
     for rank, (doc, score) in enumerate(dense, start=1):
         c = chunks.setdefault(_key(doc), RetrievedChunk(doc=doc, score=0.0))
         c.dense_score, c.dense_rank = float(score), rank
-        c.rrf_score += 1.0 / (settings.RRF_K + rank)
+        c.rrf_score += dense_weight / (settings.RRF_K + rank)
     for rank, (doc, _) in enumerate(keyword, start=1):
         c = chunks.setdefault(_key(doc), RetrievedChunk(doc=doc, score=0.0))
         c.bm25_rank = rank
-        c.rrf_score += 1.0 / (settings.RRF_K + rank)
+        c.rrf_score += bm25_weight / (settings.RRF_K + rank)
     fused = sorted(chunks.values(), key=lambda c: c.rrf_score, reverse=True)
 
     # 3. Drop near-duplicates (overlapping chunks, repeated headers/boilerplate).
@@ -110,12 +117,12 @@ def retrieve_detailed(
         from app.rag.reranker import rerank_scores
 
         t = time.perf_counter()
-        scores = rerank_scores(query, [c.doc.page_content for c in unique])
+        scores = rerank_scores(query, [c.doc.page_content for c in unique], reranker_model)
         timings["rerank_ms"] = _ms(t)
         for c, s in zip(unique, scores):
             c.rerank_score = s
             c.score = s
-        final = [c for c in unique if c.score >= settings.MIN_RERANK_SCORE]
+        final = [c for c in unique if c.score >= min_rerank_score]
         final.sort(key=lambda c: c.score, reverse=True)
         reranked = True
     else:

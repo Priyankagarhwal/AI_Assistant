@@ -77,7 +77,7 @@ def test_near_duplicate_chunks_are_dropped(client, workspace):
 def test_reranker_reorders_and_filters(client, workspace, monkeypatch):
     upload(client, workspace, PAGES)
 
-    def fake_rerank(query, passages):
+    def fake_rerank(query, passages, model_name=None):
         return [0.9 if "chloroplasts" in p else 0.01 for p in passages]
 
     monkeypatch.setattr(reranker, "rerank_scores", fake_rerank)

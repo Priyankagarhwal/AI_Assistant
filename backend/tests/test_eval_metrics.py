@@ -39,3 +39,17 @@ def test_eval_retrieval_runs_end_to_end(client, workspace):
     ]
     r = run_config(workspace, questions, 5, CONFIGS["hybrid"], verbose=False)
     assert r["hit@5"] == 1.0 and r["mrr"] == 1.0 and r["rejected_unanswerable"] == "1/1"
+
+
+def test_calibration_suggests_threshold_between_groups(client, workspace):
+    from eval.eval_retrieval import CONFIGS, calibrate, run_config
+    from tests.conftest import upload
+
+    upload(client, workspace, ["Photosynthesis makes glucose in chloroplasts.", "Mitochondria produce ATP."])
+    qs = [
+        {"question": "mitochondria produce ATP", "filename": "doc.pdf", "page": 2},
+        {"question": "football world cup winner", "filename": None, "page": None},
+    ]
+    cal = calibrate(workspace, qs)
+    assert cal["highest_unanswerable"] < cal["suggested_min_relevance_score"] < cal["lowest_answerable"]
+    assert run_config(workspace, qs, 5, CONFIGS["hybrid-dense2x"], verbose=False)["hit@5"] == 1.0

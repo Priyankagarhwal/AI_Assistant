@@ -8,27 +8,27 @@ So we use it only on the ~20-30 fused candidates: retrieve broadly, then rerank 
 
 import math
 from functools import lru_cache
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 from app.config.settings import settings
 
 
 @lru_cache
-def get_reranker():
+def get_reranker(model_name: Optional[str] = None):
     from sentence_transformers import CrossEncoder
 
-    return CrossEncoder(settings.RERANKER_MODEL, device="cpu")
+    return CrossEncoder(model_name or settings.RERANKER_MODEL, device="cpu")
 
 
 def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-x))
 
 
-def rerank_scores(query: str, passages: Sequence[str]) -> List[float]:
+def rerank_scores(query: str, passages: Sequence[str], model_name: Optional[str] = None) -> List[float]:
     """Relevance of each passage to the query, as a probability in [0, 1]."""
     if not passages:
         return []
-    raw = get_reranker().predict([(query, p) for p in passages], show_progress_bar=False)
+    raw = get_reranker(model_name).predict([(query, p) for p in passages], show_progress_bar=False)
     scores = [float(s) for s in raw]
     # Depending on the sentence-transformers version, predict() returns logits or
     # probabilities. Normalise to probabilities so one threshold works for both.

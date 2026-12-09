@@ -23,9 +23,15 @@ from eval.metrics import hit_at_k, ndcg_at_k, recall_at_k, reciprocal_rank, rele
 CONFIGS = {
     "dense": {"mode": "dense", "use_reranker": False},
     "hybrid": {"mode": "hybrid", "use_reranker": False},
-    "dense+rerank": {"mode": "dense", "use_reranker": True},
+    "hybrid-dense2x": {"mode": "hybrid", "use_reranker": False, "dense_weight": 2.0},
     "hybrid+rerank": {"mode": "hybrid", "use_reranker": True},
+    # Same reranker but no score cut-off: separates "bad ordering" from "bad threshold".
+    "hybrid+rerank-nocut": {"mode": "hybrid", "use_reranker": True, "min_rerank_score": 0.0},
+    # Stronger (and ~1 GB) reranker; opt in with --configs.
+    "hybrid+bge-rerank": {"mode": "hybrid", "use_reranker": True, "min_rerank_score": 0.0,
+                          "reranker_model": "BAAI/bge-reranker-base"},
 }
+DEFAULT_CONFIGS = ["dense", "hybrid", "hybrid-dense2x", "hybrid+rerank", "hybrid+rerank-nocut"]
 
 
 def run_config(workspace_id: str, questions: list, k: int, cfg: dict, verbose: bool) -> dict:
@@ -70,10 +76,42 @@ def run_config(workspace_id: str, questions: list, k: int, cfg: dict, verbose: b
     }
 
 
+def calibrate(workspace_id: str, questions: list) -> dict:
+    """Best dense cosine score per question. An off-topic question should score below
+    every answerable one; the gap tells us where MIN_RELEVANCE_SCORE belongs."""
+    from app.rag.retriever import dense_search
+
+    def best(q):
+        hits = dense_search(workspace_id, q["question"], 1)
+        return round(float(hits[0][1]), 3) if hits else 0.0
+
+    ans = sorted((best(q), q["question"]) for q in questions if relevant_set(q))
+    una = sorted(((best(q), q["question"]) for q in questions if not relevant_set(q)), reverse=True)
+    print("\n== relevance-threshold calibration (best dense cosine per question)")
+    print("   lowest answerable :", ", ".join(f"{s} ({q[:40]})" for s, q in ans[:3]))
+    print("   highest off-topic :", ", ".join(f"{s} ({q[:40]})" for s, q in una[:3]))
+    if not ans or not una:
+        return {}
+    lo, hi = ans[0][0], una[0][0]
+    if hi < lo:
+        suggestion = round((hi + lo) / 2, 3)
+        print(f"   separable: any MIN_RELEVANCE_SCORE between {hi} and {lo} rejects every off-topic "
+              f"question and keeps every answerable one -> suggest {suggestion}")
+    else:
+        # Not separable: pick the cut that makes the fewest mistakes.
+        cands = sorted({s for s, _ in ans} | {s for s, _ in una})
+        def errors(t):
+            return sum(s < t for s, _ in ans) + sum(s >= t for s, _ in una)
+        suggestion = min(cands, key=errors)
+        print(f"   overlapping scores; best cut {suggestion} still makes {errors(suggestion)} mistakes "
+              f"(answerable lost: {sum(s < suggestion for s, _ in ans)})")
+    return {"lowest_answerable": lo, "highest_unanswerable": hi, "suggested_min_relevance_score": suggestion}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("questions", nargs="?", default="eval/questions.example.json")
-    parser.add_argument("--configs", default=",".join(CONFIGS), help="comma list of " + ", ".join(CONFIGS))
+    parser.add_argument("--configs", default=",".join(DEFAULT_CONFIGS), help="comma list of " + ", ".join(CONFIGS))
     parser.add_argument("--out", help="write the results as JSON")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
@@ -87,14 +125,16 @@ def main() -> None:
         print(f"\n== {name}")
         results[name] = run_config(data["workspace_id"], data["questions"], k, CONFIGS[name], args.verbose)
 
+    calibration = calibrate(data["workspace_id"], data["questions"])
+
     cols = [f"hit@{k}", "mrr", f"recall@{k}", f"ndcg@{k}", "rejected_unanswerable", "mean_latency_ms"]
-    print("\n" + "config".ljust(15) + "".join(c.rjust(22) for c in cols))
+    print("\n" + "config".ljust(22) + "".join(c.rjust(12) for c in ["hit", "mrr", "recall", "ndcg", "rejected", "ms"]))
     for name, r in results.items():
-        print(name.ljust(15) + "".join(str(r[c]).rjust(22) for c in cols))
+        print(name.ljust(22) + "".join(str(r[c]).rjust(12) for c in cols))
 
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
-            json.dump({"k": k, "results": results}, f, indent=2)
+            json.dump({"k": k, "results": results, "calibration": calibration}, f, indent=2)
         print(f"\nSaved to {args.out}")
 
 

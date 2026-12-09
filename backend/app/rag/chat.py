@@ -64,10 +64,14 @@ def get_llm():
         raise LLMNotConfiguredError("GROQ_API_KEY is not set in backend/.env")
     from langchain_groq import ChatGroq
 
+    kwargs = {}
+    if "gpt-oss" in settings.MODEL_NAME and settings.LLM_REASONING_EFFORT:
+        kwargs["reasoning_effort"] = settings.LLM_REASONING_EFFORT
     return ChatGroq(
         api_key=settings.GROQ_API_KEY,
         model=settings.MODEL_NAME,
         temperature=settings.LLM_TEMPERATURE,
+        **kwargs,
     )
 
 

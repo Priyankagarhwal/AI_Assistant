@@ -8,7 +8,7 @@ A full-stack **Retrieval-Augmented Generation (RAG)** assistant: upload PDFs int
 
 ### Retrieval quality
 - 🔀 **Hybrid search**: dense vectors (BGE-small) **+ BM25 keywords**, merged with **Reciprocal Rank Fusion**, so exact course codes, roll numbers and names are found as well as paraphrases
-- 🎯 **Cross-encoder reranking** (`ms-marco-MiniLM-L-6-v2`) of the fused candidates: retrieve broadly, then rank precisely
+- 🎯 Optional **cross-encoder reranking** of the fused candidates (off by default: on our eval set the ms-marco reranker lowered MRR, so the data decided against it)
 - 🧹 **Near-duplicate removal**, so the LLM gets 5 *different* passages
 - 🚫 **Relevance gate**: off-topic questions get "not found" instead of a guess
 - 📏 **Evaluation harness** that compares `dense`, `hybrid`, `dense+rerank`, `hybrid+rerank` on Hit@k, MRR, Recall@k, nDCG@k, rejection rate and latency, plus **LLM-judged faithfulness, answer relevance and citation precision**
@@ -142,7 +142,7 @@ Label a question set once (question → file + page(s) holding the answer; `file
 cd backend
 python -m eval.eval_retrieval eval/questions.json --out eval/retrieval.json
 ```
-Prints one row per configuration (`dense`, `hybrid`, `dense+rerank`, `hybrid+rerank`) with Hit@k, MRR, Recall@k, nDCG@k, rejected unanswerable questions and mean latency, so every design choice is backed by a number.
+Prints one row per configuration (`dense`, `hybrid`, weighted hybrid, with/without reranker and its cut-off, optionally `hybrid+bge-rerank`) with Hit@k, MRR, Recall@k, nDCG@k, rejected unanswerable questions and mean latency, plus a **calibration** of `MIN_RELEVANCE_SCORE` from the score gap between answerable and off-topic questions, so every design choice is backed by a number.
 
 **Answers** (LLM-as-judge):
 ```bash

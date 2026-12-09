@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # Groq retired Llama 3.3 70B; gpt-oss-120b is its strongest general model with a 131k context.
     MODEL_NAME: str = "openai/gpt-oss-120b"
     LLM_TEMPERATURE: float = 0.0
+    # gpt-oss models "think" before answering. "low" cut answer time a lot with no loss
+    # on our eval; use "medium"/"high" for harder reasoning. Ignored by other models.
+    LLM_REASONING_EFFORT: str = "low"
 
     # Embeddings / vector store
     # BGE-small: same 384-dim size as MiniLM but clearly better on retrieval benchmarks.
@@ -43,15 +46,19 @@ class Settings(BaseSettings):
     RETRIEVAL_CANDIDATES: int = 20  # candidates fetched per retriever before fusion
     RETRIEVAL_K: int = 5  # chunks finally given to the LLM
     RRF_K: int = 60  # standard RRF constant
+    DENSE_RRF_WEIGHT: float = 1.0  # weighted RRF: how much each retriever's rank counts
+    BM25_RRF_WEIGHT: float = 1.0
     # Questions whose best dense cosine score is below this are treated as off-topic,
     # so they get "not found" instead of an answer built on unrelated text.
     MIN_RELEVANCE_SCORE: float = 0.25
     # Near-duplicate chunks (token Jaccard >= this) are dropped so the LLM sees variety.
     DEDUP_JACCARD: float = 0.85
 
-    # Cross-encoder reranker: re-scores (question, chunk) pairs jointly. Much more
-    # precise than bi-encoder similarity, used only on the small fused candidate set.
-    ENABLE_RERANKER: bool = True
+    # Cross-encoder reranker: re-scores (question, chunk) pairs jointly. Usually more
+    # precise than bi-encoder similarity, but the default ms-marco model is trained on web
+    # search queries: on our research-paper eval it *lowered* MRR (0.891 -> 0.786) and its
+    # cut-off dropped relevant chunks, so it is off by default. Re-run eval before enabling.
+    ENABLE_RERANKER: bool = False
     RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     MIN_RERANK_SCORE: float = 0.05  # sigmoid probability; below this a chunk is dropped
 
